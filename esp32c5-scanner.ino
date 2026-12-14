@@ -2,7 +2,7 @@
  * ESP32-C5 Dual-Band WiFi Scanner — board XH-C5E (ESP32-C5-N16R8)
  *
  * - Quét async 2.4 + 5 GHz, tự lặp, dedupe theo BSSID (giữ RSSI mạnh nhất)
- * - BLE scan (NimBLE): active scan, dedupe theo MAC, toggle qua UI (/ble?on=0)
+ * - BLE scan (thư viện BLE của core, NimBLE host built-in cho C5): active scan, dedupe theo MAC, toggle qua UI (/ble?on=0)
  * - AP+STA với captive portal DNS, Web UI dark nhúng PROGMEM (không cần internet)
  * - WS2812 @ GPIO27 báo trạng thái
  *
@@ -19,7 +19,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
-#include <NimBLEDevice.h>
+#include <BLEDevice.h>   // BLE của core arduino-esp32 (NimBLE host built-in cho C5)
 #include <vector>
 #include <algorithm>
 #include <string.h>
@@ -75,8 +75,8 @@ struct BleInfo {
   uint32_t lastMs;
 };
 static std::vector<BleInfo> g_bles;
-static NimBLEScan* g_scan        = nullptr;
-static bool        g_bleReady    = false;
+static BLEScan*   g_scan        = nullptr;
+static bool       g_bleReady    = false;
 static bool        g_bleOn       = true;
 static bool        g_bleScanning = false;
 static uint32_t    g_lastBlePrune = 0;
@@ -172,11 +172,11 @@ static void startScan() {
 }
 
 // ---------------- BLE scan ----------------
-class BleScanCb : public NimBLEScanCallbacks {
-  void onResult(NimBLEAdvertisedDevice* dev) override {
-    String a = String(dev->getAddress().toString().c_str()).toUpperCase();
-    String n = String(dev->getName().c_str());
-    int16_t r = dev->getRSSI();
+class BleCb : public BLEAdvertisedDeviceCallbacks {
+  void onResult(BLEAdvertisedDevice dev) override {
+    String a = String(dev.getAddress().toString().c_str()).toUpperCase();
+    String n = String(dev.getName().c_str());
+    int16_t r = dev.getRSSI();
     uint32_t nowMs = millis();
 
     int idx = -1;
@@ -202,21 +202,21 @@ class BleScanCb : public NimBLEScanCallbacks {
     g_bleScanning = true;
   }
 };
-static BleScanCb g_bleCb;
+static BleCb g_bleCb;
 
 static void bleStart() {
   if (!g_bleReady || g_scan == nullptr) return;
   g_bleOn = true;
   if (g_scan->isScanning()) { g_bleScanning = true; return; }
   g_bles.clear();
-  g_scan->setScanCallbacks(&g_bleCb, false);
+  g_scan->setAdvertisedDeviceCallbacks(&g_bleCb, false);
   g_scan->setActiveScan(true);
   g_scan->setInterval(97);   // cơ bản 97ms, cửa sổ 87ms — khớp chuẩn 37/38/39
   g_scan->setWindow(87);
   if (g_scan->start(0, false))   // duration 0 = quét liên tục, callback từng gói
     g_bleScanning = true;
   else
-    Serial.println("[!] NimBLE scan start that bai");
+    Serial.println("[!] BLE scan start that bai");
 }
 
 static void bleStop() {
@@ -226,11 +226,11 @@ static void bleStop() {
 }
 
 static void bleInit() {
-  if (!NimBLEDevice::init("")) {   // tuỳ coexistence sau này: NimBLEDevice::setScanDuplicateCacheSize(200);
-    Serial.println("[!] NimBLE init that bai");
+  if (!BLEDevice::init("")) {
+    Serial.println("[!] BLE init that bai");
     return;
   }
-  g_scan = NimBLEDevice::getScan();
+  g_scan = BLEDevice::getScan();
   g_bleReady = true;
   bleStart();
 }

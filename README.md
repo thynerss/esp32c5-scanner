@@ -1,7 +1,7 @@
 # ESP32-C5 WiFi + BLE Scanner — XH-C5E (N16R8)
 
 - Quét WiFi 2.4 + 5 GHz tự lặp, dedupe theo BSSID
-- **BLE scan NimBLE liên tục** (mới): endpoint `/ble`, bật/tắt `/ble?on=1|0`
+- **BLE scan liên tục** (mới, dùng thư viện BLE của core — NimBLE host built-in cho C5): endpoint `/ble`, bật/tắt `/ble?on=1|0`
 - AP+STA, captive portal, Web UI 2 tab WiFi/BLE: `http://192.168.4.1/`
 - WS2812 @ GPIO27 báo trạng thái
 
@@ -11,7 +11,8 @@ Repo này có sẵn GitHub Actions (`.github/workflows/build.yml`): mỗi lần 
 tab **Actions → artifacts**. Flash bin đó lên offset 0x10000 như trước.
 
 Build máy có PC: `pio run -e esp32c5`.
-Build bằng Arduino IDE: cài thư viện **NimBLE-Arduino (h2zero)** 1.4.x rồi dùng `esp32c5-scanner.ino`.
+Build bằng Arduino IDE: dùng `esp32c5-scanner.ino`, không cần cài thêm lib BLE (core 3.x có sẵn).
+Lưu ý: **không** dùng lib NimBLE-Arduino ngoài — bản 1.4.x không hỗ trợ ESP32-C5.
 
 ## Lưu ý ESP32-C5
 - `platformio.ini` dùng pioarduino (`espressif32` chính thức chưa có C5).
