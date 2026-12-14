@@ -44,7 +44,7 @@ footer{margin-top:10px;color:var(--dim);font-size:12px;display:flex;gap:14px;fle
 <div class="tabs"><button id="tabW" class="active">WiFi</button><button id="tabB">BLE</button></div>
 <button id="scan">Quét ngay</button>
 <label><input type="checkbox" id="auto" checked>Tự động (5s)</label>
-<label title="Bật/tắt quét BLE"><input type="checkbox" id="bleOn" checked>BLE</label>
+<label title="Bật/tắt quét BLE (mặc định tắt)"><input type="checkbox" id="bleOn">BLE</label>
 <span class="badge" id="state"><span class="pill"></span>Rảnh</span>
 </div>
 <table id="tW"><thead><tr>

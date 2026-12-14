@@ -2,7 +2,8 @@
  * ESP32-C5 Dual-Band WiFi Scanner — board XH-C5E (ESP32-C5-N16R8)
  *
  * - Quét async 2.4 + 5 GHz, tự lặp, dedupe theo BSSID (giữ RSSI mạnh nhất)
- * - BLE scan (NimBLE-Arduino >= 2.5.1, duy nhất bản này build được C5): active scan, dedupe theo MAC, toggle qua UI (/ble?on=0)
+ * - BLE scan mặc định TẮT lúc boot để WiFi AP lên an toàn; bật/tắt qua serial
+ *   console (help, status, nets, ble on/off/scan...) hoặc Web UI (tab BLE).
  * - AP+STA với captive portal DNS, Web UI dark nhúng PROGMEM (không cần internet)
  * - WS2812 @ GPIO27 báo trạng thái
  *
@@ -43,6 +44,8 @@ extern "C" {
 #define MAX_NETWORKS     60
 #define MAX_BLE          60
 #define BLE_STALE_MS     60000UL    // thiết bị > 60s không quét lại bị bỏ xuống
+#define BLE_WINDOW_S     5          // mỗi cửa sổ BLE scan 5s, gặp riêng dễ dùng coex than
+#define BLE_REPEAT_MS    10000UL    // khi BLE on: quét lại mỗi 10s
 
 // Kill-switch: nếu build báo esp_wifi_set_band_mode / WIFI_BAND_MODE_* chưa tồn tại
 // thì đặt USE_BAND_API về 0 — scanner vẫn quét đủ 2 băng vì mặc định là AUTO.
@@ -77,9 +80,11 @@ struct BleInfo {
 static std::vector<BleInfo> g_bles;
 static NimBLEScan* g_scan        = nullptr;
 static bool        g_bleReady    = false;
-static bool        g_bleOn       = true;
+static bool        g_bleOn       = false;   // mặc định TẮT cho WiFi lên đúng lúc đầu
 static bool        g_bleScanning = false;
 static uint32_t    g_lastBlePrune = 0;
+static uint32_t    g_lastBleCycle = 0;
+static String      g_consoleBuf;
 
 static WebServer server(80);
 static DNSServer dns;
@@ -205,16 +210,15 @@ class BleCb : public NimBLEScanCallbacks {
 };
 static BleCb g_bleCb;
 
-static void bleStart() {
+// một cửa sổ scan ngắn (BLE_WINDOW_S) — an toàn coex hơn scan vô hạn
+static void bleWindowScan() {
   if (!g_bleReady || g_scan == nullptr) return;
-  g_bleOn = true;
-  if (g_scan->isScanning()) { g_bleScanning = true; return; }
-  g_bles.clear();
+  if (g_scan->isScanning()) return;
   g_scan->setScanCallbacks(&g_bleCb);   // 2.x: không còn tham số wantDuplicates
   g_scan->setActiveScan(true);
   g_scan->setInterval(97);   // cơ bản 97ms, cửa sổ 87ms — khớp chuẩn 37/38/39
   g_scan->setWindow(87);
-  if (g_scan->start(0, false))   // duration 0 = quét liên tục, callback từng gói
+  if (g_scan->start(BLE_WINDOW_S, true))
     g_bleScanning = true;
   else
     Serial.println("[!] BLE scan start that bai");
@@ -226,6 +230,7 @@ static void bleStop() {
   g_bleScanning = false;
 }
 
+// khởi tạo NimBLE nhưng KHÔNG scan — AP WiFi lên đầy đủ trước khi BLE chạy
 static void bleInit() {
   if (!BLEDevice::init("")) {
     Serial.println("[!] BLE init that bai");
@@ -233,7 +238,7 @@ static void bleInit() {
   }
   g_scan = BLEDevice::getScan();
   g_bleReady = true;
-  bleStart();
+  Serial.println("[BLE] san sang — 'ble on' / 'ble scan' tren console hoac tab BLE tren web");
 }
 
 static void sendBleJson() {
@@ -313,6 +318,82 @@ static bool isProbeUri(const String& u) {
          u.indexOf("redirect")     >= 0 || u.indexOf("ncsi")          >= 0;
 }
 
+// ---------------- Serial console ----------------
+static String fmtRssiBar(int16_t r) {  // thanh ASCII đơn giản
+  int k = (r + 100) / 20;              // -100..-20 -> 0..4
+  if (k < 0) k = 0; if (k > 4) k = 4;
+  return String(k, DEC) + "/4";
+}
+
+static void consoleNets() {
+  if (g_nets.empty()) { Serial.println("(rong — chờ quét: 'scan')"); return; }
+  Serial.printf("%-24s %4s %-5s %-6s %s\n", "SSID", "RSSI", "Ken", "Bang", "Auth");
+  for (auto& n : g_nets)
+    Serial.printf("%-24s %4d %-5d %-6s %s\n",
+                  n.hidden ? "(an)" : n.ssid.c_str(), n.rssi, n.ch,
+                  isBand5(n.ch) ? "5G" : "2.4G", authName(n.auth));
+  Serial.printf("= %u mang\n", (unsigned)g_nets.size());
+}
+
+static void consoleBles() {
+  if (g_bles.empty()) { Serial.println("(rong — chờ quét: 'ble scan')"); return; }
+  Serial.printf("%-24s %-18s %4s %-6s\n", "Ten", "MAC", "RSSI", "tuoi");
+  for (auto& b : g_bles)
+    Serial.printf("%-24s %-18s %4d %lus\n",
+                  b.name.length() ? b.name.c_str() : "(khong ten)",
+                  b.addr.c_str(), b.rssi, (unsigned long)((millis() - b.lastMs) / 1000));
+  Serial.printf("= %u thiet bi, trang thai: %s\n", (unsigned)g_bles.size(),
+                g_bleScanning ? "dang quet" : (g_bleOn ? "on" : "off"));
+}
+
+static void consoleHelp() {
+  Serial.println("Lenh: help | status | scan | nets | ble | ble scan | ble on | ble off | reboot");
+  Serial.println("  scan     : bat dau 1 windowsUU quét WiFi (tự lặp mỗi 10s)");
+  Serial.println("  nets     : danh sach mang WiFi doi moi quét");
+  Serial.println("  ble scan : quét BLE 1 cửa sổ 5s (khong lap)");
+  Serial.println("  ble on   : BLE quét lặp lại mỗi 10s cho đến 'ble off'");
+  Serial.println("  ble off  : ngung BLE");
+  Serial.println("  ble      : danh sach thiet bi BLE doi moi quét");
+  Serial.println("Web UI: http://" + WiFi.softAPIP().toString() + "/ (2 tab WiFi & BLE)");
+}
+
+static void consoleHandle(String cmd) {
+  cmd.trim();
+  if (!cmd.length()) return;
+  String l = cmd; l.toLowerCase();
+
+  if (l == "help" || l == "?" || l == "h") consoleHelp();
+  else if (l == "status") {
+    Serial.printf("Chip %s rev%d %uMhz, heap %uKB, PSRAM %uKB, uptime %lus\n",
+                  ESP.getChipModel(), ESP.getChipRevision(), (unsigned)getCpuFrequencyMhz(),
+                  (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getPsramSize() / 1024),
+                  (unsigned long)(millis() / 1000));
+    Serial.printf("AP  %s IP %s kenh %d client %d\n", AP_SSID,
+                  WiFi.softAPIP().toString().c_str(), AP_CHANNEL, WiFi.softAPgetStationNum());
+    Serial.printf("WiFi scan: %s | BLE: %s (%u dev)\n",
+                  g_scanning ? "dang quet" : "rảnh",
+                  g_bleScanning ? "dang quet" : (g_bleOn ? "on" : "off"),
+                  (unsigned)g_bles.size());
+  }
+  else if (l == "scan" || l == "wifi") { Serial.println("[WiFi] bat dau quet..."); startScan(); }
+  else if (l == "nets" || l == "wifi list") consoleNets();
+  else if (l == "ble scan") { Serial.println("[BLE] quet 1 cua so 5s..."); g_lastBleCycle = millis(); bleWindowScan(); }
+  else if (l == "ble on")  { g_bleOn = true; g_lastBleCycle = millis(); Serial.println("[BLE] on (quet lap moi 10s, 'ble off' de ngung)"); bleWindowScan(); }
+  else if (l == "ble off") { bleStop(); Serial.println("[BLE] off"); }
+  else if (l == "ble" || l == "ble list") consoleBles();
+  else if (l == "reboot" || l == "restart") { Serial.println("rebooting..."); delay(100); ESP.restart(); }
+  else Serial.printf("? '%s' — 'help' de xem lenh\n", cmd.c_str());
+}
+
+static void consoleServe() {
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') { consoleHandle(g_consoleBuf); g_consoleBuf = ""; return; }  // 1 lệnh /ms
+    if (g_consoleBuf.length() < 120) g_consoleBuf += c;
+  }
+}
+
 // ---------------- setup / loop ----------------
 void setup() {
   Serial.begin(115200);
@@ -364,7 +445,7 @@ void setup() {
   server.on("/ble", HTTP_GET, []() {
     if (server.hasArg("on")) {   // ?on=1 / ?on=0 — bật, tắt BLE scan
       bool want = server.arg("on") == "1";
-      if (want && !g_bleOn) bleStart();
+      if (want && !g_bleOn) { g_bleOn = true; g_lastBleCycle = millis(); bleWindowScan(); }
       else if (!want && g_bleOn) bleStop();
     }
     sendBleJson();
@@ -387,6 +468,7 @@ void setup() {
 void loop() {
   dns.processNextRequest();
   server.handleClient();
+  consoleServe();  // đọc + thực thi lệnh serial (gensg 115200 baud)
 
   if (g_scanning) {
     int n = WiFi.scanComplete();
@@ -414,6 +496,16 @@ void loop() {
                                     return nowMs - b.lastMs > BLE_STALE_MS;
                                   }),
                    g_bles.end());
+    }
+  }
+
+  // BLE chu kỳ: nếu bật, lặp cửa sổ scan mỗi càng 10s; nốileaders scanning state
+  if (g_bleReady) {
+    bool s = g_scan && g_scan->isScanning();
+    g_bleScanning = s;
+    if (g_bleOn && !s && millis() - g_lastBleCycle > BLE_REPEAT_MS) {
+      g_lastBleCycle = millis();
+      bleWindowScan();
     }
   }
 
