@@ -2,7 +2,7 @@
  * ESP32-C5 Dual-Band WiFi Scanner — board XH-C5E (ESP32-C5-N16R8)
  *
  * - Quét async 2.4 + 5 GHz, tự lặp, dedupe theo BSSID (giữ RSSI mạnh nhất)
- * - BLE scan (thư viện BLE của core, NimBLE host built-in cho C5): active scan, dedupe theo MAC, toggle qua UI (/ble?on=0)
+ * - BLE scan (NimBLE-Arduino >= 2.5.1, duy nhất bản này build được C5): active scan, dedupe theo MAC, toggle qua UI (/ble?on=0)
  * - AP+STA với captive portal DNS, Web UI dark nhúng PROGMEM (không cần internet)
  * - WS2812 @ GPIO27 báo trạng thái
  *
@@ -19,7 +19,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
-#include <BLEDevice.h>   // BLE của core arduino-esp32 (NimBLE host built-in cho C5)
+#include <NimBLEDevice.h>  // NimBLE-Arduino ^2.5.1 — 1.4.x không build được ESP32-C5
 #include <vector>
 #include <algorithm>
 #include <string.h>
@@ -75,8 +75,8 @@ struct BleInfo {
   uint32_t lastMs;
 };
 static std::vector<BleInfo> g_bles;
-static BLEScan*   g_scan        = nullptr;
-static bool       g_bleReady    = false;
+static NimBLEScan* g_scan        = nullptr;
+static bool        g_bleReady    = false;
 static bool        g_bleOn       = true;
 static bool        g_bleScanning = false;
 static uint32_t    g_lastBlePrune = 0;
@@ -172,11 +172,11 @@ static void startScan() {
 }
 
 // ---------------- BLE scan ----------------
-class BleCb : public BLEAdvertisedDeviceCallbacks {
-  void onResult(BLEAdvertisedDevice dev) override {
-    String a = String(dev.getAddress().toString().c_str()).toUpperCase();
-    String n = String(dev.getName().c_str());
-    int16_t r = dev.getRSSI();
+class BleCb : public NimBLEScanCallbacks {
+  void onResult(const NimBLEAdvertisedDevice* dev) override {   // NimBLE 2.x: const pointer
+    String a = String(dev->getAddress().toString().c_str()).toUpperCase();
+    String n = String(dev->getName().c_str());
+    int16_t r = (int16_t)dev->getRSSI();
     uint32_t nowMs = millis();
 
     int idx = -1;
@@ -209,7 +209,7 @@ static void bleStart() {
   g_bleOn = true;
   if (g_scan->isScanning()) { g_bleScanning = true; return; }
   g_bles.clear();
-  g_scan->setAdvertisedDeviceCallbacks(&g_bleCb, false);
+  g_scan->setScanCallbacks(&g_bleCb);   // 2.x: không còn tham số wantDuplicates
   g_scan->setActiveScan(true);
   g_scan->setInterval(97);   // cơ bản 97ms, cửa sổ 87ms — khớp chuẩn 37/38/39
   g_scan->setWindow(87);
