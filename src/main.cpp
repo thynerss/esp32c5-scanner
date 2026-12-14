@@ -174,7 +174,8 @@ static void startScan() {
 // ---------------- BLE scan ----------------
 class BleCb : public NimBLEScanCallbacks {
   void onResult(const NimBLEAdvertisedDevice* dev) override {   // NimBLE 2.x: const pointer
-    String a = String(dev->getAddress().toString().c_str()).toUpperCase();
+    String a = String(dev->getAddress().toString().c_str());
+    a.toUpperCase();
     String n = String(dev->getName().c_str());
     int16_t r = (int16_t)dev->getRSSI();
     uint32_t nowMs = millis();
@@ -331,11 +332,11 @@ void setup() {
   WiFi.mode(WIFI_AP_STA);
 
 #ifdef HAVE_BAND_API
-  esp_wifi_set_band_mode(WIFI_IF_STA, WIFI_BAND_MODE_AUTO);
+  esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO, WIFI_IF_STA);
 #if AP_BAND_5G
-  esp_wifi_set_band_mode(WIFI_IF_AP, WIFI_BAND_MODE_5G_ONLY);
+  esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY, WIFI_IF_AP);
 #else
-  esp_wifi_set_band_mode(WIFI_IF_AP, WIFI_BAND_MODE_2G_ONLY);
+  esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY, WIFI_IF_AP);
 #endif
 #endif
 
