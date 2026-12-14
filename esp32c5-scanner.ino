@@ -332,12 +332,7 @@ void setup() {
   WiFi.mode(WIFI_AP_STA);
 
 #ifdef HAVE_BAND_API
-  esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO, WIFI_IF_STA);
-#if AP_BAND_5G
-  esp_wifi_set_band_mode(WIFI_BAND_MODE_5G_ONLY, WIFI_IF_AP);
-#else
-  esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY, WIFI_IF_AP);
-#endif
+  esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);  // cả STA + AP quét/developed đủ 2 băng
 #endif
 
   if (strlen(STA_SSID)) {
