@@ -29,9 +29,14 @@ jobs:
       - name: Collect firmware
         run: |
           mkdir -p dist
-          cp .pio/build/esp32c5/firmware.bin dist/esp32c5-scanner-ble.bin
-          cp .pio/build/esp32c5/bootloader.bin dist/ 2>/dev/null || true
-          cp .pio/build/esp32c5/partitions.bin dist/ 2>/dev/null || true
+          cp .pio/build/esp32c5/firmware.bin dist/firmware.bin
+          cp .pio/build/esp32c5/bootloader.bin dist/bootloader.bin
+          cp .pio/build/esp32c5/partitions.bin dist/partitions.bin
+          cp .pio/build/esp32c5/boot_app0.bin dist/boot_app0.bin 2>/dev/null || true
+          # gộp thành 1 file flash từ 0x0 (flash_chip flash duy nhất)
+          pip install esptool
+          python -m esptool --chip esp32c5 merge_bin --fill-flash-size 2MB -o dist/esp32c5-scanner-ble-full.bin \
+            --flash_mode dio --flash_size 16MB 0x0 dist/bootloader.bin 0x8000 dist/partitions.bin 0x10000 dist/firmware.bin
           ls -la dist
 
       - name: Upload artifact
