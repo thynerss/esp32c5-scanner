@@ -1,0 +1,41 @@
+name: build-esp32c5
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PlatformIO
+        run: pip install -U platformio
+
+      # pioarduino là platform chính thức hỗ trợ ESP32-C5
+      # platformio.ini đã ghim URL pioarduino stable — PlatformIO tự cài theo đó.
+
+      - name: Build
+        run: pio run -e esp32c5
+
+      - name: Collect firmware
+        run: |
+          mkdir -p dist
+          cp .pio/build/esp32c5/firmware.bin dist/esp32c5-scanner-ble.bin
+          cp .pio/build/esp32c5/bootloader.bin dist/ 2>/dev/null || true
+          cp .pio/build/esp32c5/partitions.bin dist/ 2>/dev/null || true
+          ls -la dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32c5-scanner-ble
+          path: dist/
